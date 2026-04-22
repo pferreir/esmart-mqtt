@@ -60,6 +60,43 @@ You should get output which resembles this:
 </map>
 ```
 
+### Getting the JID/password (no root needed!)
+
+No rooted phone is required. You just need to make the app debuggable:
+
+1. Install [SAI](https://github.com/Aefyr/SAI/) and export the eSmart app as a `.apks` file
+2. Extract the APKs:
+```sh
+cp eSMART.apks esmart.zip
+unzip esmart.zip -d esmart
+```
+3. Decompile the base APK:
+```sh
+apktool d esmart/base.apk -o esmart-decompiled
+```
+4. Add `android:debuggable="true"` to the `<application>` tag in `esmart-decompiled/AndroidManifest.xml`
+5. Fix a manifest issue that prevents recompilation:
+```sh
+sed -i 's/android:resource="@null"/android:value=""/' esmart-decompiled/AndroidManifest.xml
+```
+6. Recompile, sign and install:
+```sh
+apktool b esmart-decompiled -o patched-base.apk
+cp patched-base.apk esmart/base.apk
+keytool -genkey -v -keystore my-key.keystore -alias mykey -keyalg RSA -keysize 2048 -validity 10000 -storepass password -keypass password -dname "CN=Me"
+for apk in esmart/*.apk; do
+  apksigner sign --ks my-key.keystore --ks-pass pass:password --key-pass pass:password "$apk"
+done
+adb uninstall ch.myesmart.esmartlive
+adb install-multiple esmart/*.apk
+```
+7. Open the app and log in, then read the credentials:
+```sh
+adb shell run-as ch.myesmart.esmartlive cat shared_prefs/prefs_secure_info.xml
+```
+
+Tested on Pixel 8 with GrapheneOS.
+
 ## Building from source
 
 ```sh
