@@ -1,0 +1,16 @@
+# Used by CI to build the multi-arch image published to GHCR.
+# Expects pre-built binaries in dist/<arch>/esmart_mqtt (see .github/workflows/CI.yml).
+FROM debian:bookworm-slim
+
+ARG TARGETARCH
+ARG TARGETVARIANT
+
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends ca-certificates && \
+    rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+COPY dist/${TARGETARCH}${TARGETVARIANT}/esmart_mqtt /app/esmart_mqtt
+
+CMD ["/app/esmart_mqtt"]
