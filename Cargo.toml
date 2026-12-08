@@ -6,7 +6,7 @@ edition = "2021"
 
 [dependencies]
 chrono = "^0.4"
-tokio-xmpp = { git = "https://gitlab.com/xmpp-rs/xmpp-rs.git", version = "^4.0" }
+tokio-xmpp = { git = "https://gitlab.com/xmpp-rs/xmpp-rs.git", version = "^4.0", default-features = false, features = ["starttls", "ring", "rustls-native-certs"] }
 tokio = { version = "^1.45", features = ["net", "rt", "rt-multi-thread", "macros", "io-util", "io-std"] }
 tokio-stream = "^0.1"
 xmpp-parsers = { git = "https://gitlab.com/xmpp-rs/xmpp-rs.git", version = "^0.21" }
