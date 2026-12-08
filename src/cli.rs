@@ -25,7 +25,7 @@ pub(crate) struct Cli {
     // MQTT Options
     #[arg(long, value_name = "ID", env, default_value = "esmarter")]
     pub(crate) mqtt_id: String,
-    #[arg(long, value_name = "PORT", env, default_value_t = 8113)]
+    #[arg(long, value_name = "PORT", env, default_value_t = 1883)]
     pub(crate) mqtt_port: u16,
     #[arg(long, value_name = "SECONDS", env, default_value_t = 300)]
     pub(crate) mqtt_throttling_secs: u32,
@@ -33,4 +33,7 @@ pub(crate) struct Cli {
     // XMPP Options
     #[arg(long, value_name = "NICKNAME", env, default_value = "esmart")]
     pub(crate) xmpp_nickname: String,
+    /// Restart the XMPP connection if no eSmart data arrives for this long
+    #[arg(long, value_name = "SECONDS", env, default_value_t = 900)]
+    pub(crate) xmpp_idle_timeout_secs: u64,
 }

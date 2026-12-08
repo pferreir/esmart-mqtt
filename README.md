@@ -23,6 +23,7 @@ The following values have to be obtained from the eSmart app, using a rooted pho
 | --xmpp-room    | XMPP_ROOM | DEVICE_ID + `@conference.myesmart.net` ||
 | --xmpp-password | XMPP_PASSWORD | The XMPP password used by the mobile app ||
 | --xmpp-nickname | XMPP_NICKNAME | Nickname to use in the XMPP room (arbitrary AFAIK) | `esmarter` |
+| --xmpp-idle-timeout-secs | XMPP_IDLE_TIMEOUT_SECS | Restart the XMPP connection if no eSmart data arrives for this many seconds | 900 |
 | --mqtt-hostname | MQTT_HOSTNAME | Host name of your MQTT broker ||
 | --mqtt-port     | MQTT_PORT | Port where your broker is running | 1883 |
 | --mqtt-id       | MQTT_ID   | ID used to identify the device with the MQTT broker | `esmarter` | 

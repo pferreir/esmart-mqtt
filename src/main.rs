@@ -12,10 +12,12 @@ use serde_json::json;
 use stats::{IterStats, Stat};
 use tokio::sync::broadcast::{self, Receiver, Sender};
 use tokio_stream::StreamExt;
-use tokio_xmpp::{Client, Error, Event};
+use tokio_xmpp::{Client, Error, Event, Stanza};
 use xmpp_parsers::{
-    message::Message,
-    muc::Muc,
+    muc::{
+        user::{MucUser, Status as MucStatus},
+        Muc,
+    },
     presence::{Presence, Show as PresenceShow, Type as PresenceType},
 };
 
@@ -111,33 +113,61 @@ async fn xmpp_task(
         args.xmpp_password.clone(),
     );
 
-    while let Some(elem) = client.next().await {
+    let idle_timeout = Duration::from_secs(args.xmpp_idle_timeout_secs);
+    let mut deadline = tokio::time::Instant::now() + idle_timeout;
+
+    // tokio-xmpp reconnects transparently, so the stream practically never ends.
+    // What *can* happen is that we silently stop being an occupant of the MUC
+    // room (join rejected, kicked, room/service restarted...), after which no
+    // data ever arrives again. Detect that and restart the client from scratch.
+    let result = loop {
+        let elem = tokio::select! {
+            elem = client.next() => match elem {
+                Some(elem) => elem,
+                None => break Ok(()),
+            },
+            _ = tokio::time::sleep_until(deadline) => {
+                log::error!(
+                    "No eSmart data received for {}s, restarting XMPP client",
+                    idle_timeout.as_secs()
+                );
+                break Err(Error::Disconnected);
+            }
+        };
+
         match elem {
-            Event::Stanza(stanza) => match Message::try_from(stanza) {
-                Ok(message) => {
-                    if let Some((_, body)) = message.get_best_body(vec![""]) {
-                        match serde_json::from_str::<data::ESmartMessage>(body) {
-                            Ok(msg) => {
-                                messages_recv.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-                                msg.iter_meters()
-                                    .for_each(|meter| process_meter(&mut sender, meter));
-                                msg.iter_nodes()
-                                    .for_each(|node| process_node(&mut sender, node));
-                            }
-                            Err(e) => log::warn!("Failed to parse ESmartMessage: {:?}", e),
+            Event::Stanza(Stanza::Message(message)) => {
+                if let Some((_, body)) = message.get_best_body(vec![""]) {
+                    match serde_json::from_str::<data::ESmartMessage>(body) {
+                        Ok(msg) => {
+                            deadline = tokio::time::Instant::now() + idle_timeout;
+                            messages_recv.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                            msg.iter_meters()
+                                .for_each(|meter| process_meter(&mut sender, meter));
+                            msg.iter_nodes()
+                                .for_each(|node| process_node(&mut sender, node));
                         }
+                        Err(e) => log::warn!("Failed to parse ESmartMessage: {:?}", e),
                     }
                 }
-                Err(_) => continue,
-            },
+            }
+            Event::Stanza(Stanza::Presence(presence)) => {
+                if let Err(e) = check_room_presence(&presence, &args) {
+                    break Err(e);
+                }
+            }
+            Event::Stanza(_) => continue,
             Event::Disconnected(e) => {
                 log::error!("XMPP client disconnected: {:?}", e);
-                return Err(Error::Disconnected);
+                break Err(Error::Disconnected);
             }
-            Event::Online { .. } => {
+            Event::Online { resumed, .. } => {
+                log::info!("XMPP online (resumed: {resumed}), joining room");
                 let mut presence = Presence::new(PresenceType::None);
                 presence.show = Some(PresenceShow::Chat);
-                client.send_stanza(presence.into()).await?;
+                if let Err(e) = client.send_stanza(presence.into()).await {
+                    break Err(e.into());
+                }
 
                 let muc = Muc::new();
                 let room_jid = args
@@ -149,6 +179,40 @@ async fn xmpp_task(
                 presence.set_status("en", "here");
                 let _ = client.send_stanza(presence.into()).await;
             }
+        }
+    };
+
+    // Close the stream cleanly so that the server drops our room occupant right
+    // away; otherwise the next join may be rejected with a nickname conflict.
+    let _ = tokio::time::timeout(Duration::from_secs(10), client.send_end()).await;
+
+    result
+}
+
+/// Inspects a presence stanza coming from the room and returns an error if it
+/// means we're (no longer) in it.
+fn check_room_presence(presence: &Presence, args: &cli::Cli) -> Result<(), Error> {
+    let Some(from) = &presence.from else {
+        return Ok(());
+    };
+    if from.to_bare() != args.xmpp_room {
+        return Ok(());
+    }
+
+    if presence.type_ == PresenceType::Error {
+        log::error!("Failed to join XMPP room: {:?}", presence.payloads);
+        return Err(Error::Disconnected);
+    }
+
+    if presence.type_ == PresenceType::Unavailable {
+        let self_presence = presence
+            .payloads
+            .iter()
+            .filter_map(|p| MucUser::try_from(p.clone()).ok())
+            .find(|user| user.status.contains(&MucStatus::SelfPresence));
+        if let Some(user) = self_presence {
+            log::error!("Removed from XMPP room (statuses: {:?})", user.status);
+            return Err(Error::Disconnected);
         }
     }
 
